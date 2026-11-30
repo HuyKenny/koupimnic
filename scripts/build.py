@@ -488,6 +488,13 @@ def cat_page(S, k, items, jsn, page, pages):
                     body, crumbs=[HOME, (X.DEPTS[d][0], f"/{d}/"), (name, f"/{k}/")], noindex=k not in S.cat_ok)
 
 
+# One honest "want it for real?" sentence on a few subcategories, linking a sister site that compares the real thing (Kenny 30. 11. 2026).
+SUB_REAL = {
+    "/mobilni-telefony/iphone/": ('Chceš iPhone doopravdy, ale ne za plnou cenu? Repasované kusy se zárukou porovnává '
+                                  '<a href="https://repasovanyiphone.cz/jaky-iphone-koupit/">přehled, jaký iPhone koupit podle rozpočtu</a> na Repasovanyiphone.cz.'),
+}
+
+
 def sub_page(S, k, sl, sname, items, jsn, page, pages):
     d = X.CATS[k][1]
     lo, _, hi = price_range(items)
@@ -495,7 +502,8 @@ def sub_page(S, k, sl, sname, items, jsn, page, pages):
     rows, brows = cat_subs(S, k)
     side = [(h, t, c) for h, t, c, _ in rows] + [(h, t, c) for h, t, c, _ in brows]
     lead = f"{nb(n)} {plural(n, 'produkt', 'produkty', 'produktů')} od {kc(lo)} do {kc(hi)}."
-    body = band(E(sname), lead, X.CATS[k][3]) + f'<div class="wrap">{listing(S, items, jsn, page, pages, f"/{k}/{sl}/", side)}</div>'
+    real = SUB_REAL.get(f"/{k}/{sl}/") if page == 1 else None
+    body = band(E(sname), lead, X.CATS[k][3], f'<p class="band__real">{real}</p>' if real else "") + f'<div class="wrap">{listing(S, items, jsn, page, pages, f"/{k}/{sl}/", side)}</div>'
     return S.layout(f"/{k}/{sl}/", f"{sname} – {nb(n)} produktů od {kc(lo)}" + SUFFIX, f"{sname}: {n} produktů z českých e-shopů od {kc(lo)}.",
                     body, crumbs=[HOME, (X.DEPTS[d][0], f"/{d}/"), (X.CATS[k][0], f"/{k}/"), (sname, f"/{k}/{sl}/")], noindex=n < 8)
 
