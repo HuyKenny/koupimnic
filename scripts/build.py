@@ -785,7 +785,8 @@ Když vymažeš data prohlížeče, zmizí i tvoje historie nákupů nanečisto.
 <h2>Odkud jsou produkty</h2><p>Z partnerských e-shopů: {E(shops)} a dalších. Ceny se aktualizují každý den a mezitím se můžou změnit. Obrázky a popisy jsou od obchodů.</p>
 <h2>Jak na tom vyděláváme</h2><p>U každého produktu je nenápadný odkaz „Koupit doopravdy“. Vede do e-shopu a je reklamní (affiliate): když tam nakoupíš,
 můžeme dostat provizi. Tebe to nestojí nic navíc. Do skutečného nákupu tě nikdy nebudeme tlačit.</p>
-<h2>Karanténa přání</h2><p>Když tě nějaká věc nepustí, dej ji na 72 hodin do karantény. Pokud ji po třech dnech pořád chceš, je to nejspíš skutečná potřeba, ne chvilkový impulz.</p>
+<h2>Karanténa přání</h2><p>Když tě nějaká věc nepustí, dej ji na 72 hodin do karantény. Pokud ji po třech dnech pořád chceš, je to nejspíš skutečná potřeba, ne chvilkový impulz.
+Takovou věc si můžeš zapsat do <a href="https://pranicky.cz/wishlist">wishlistu na Přáničkách</a> a odkaz poslat blízkým před narozeninami nebo Vánoci. Kdo ti ji bude chtít dát, si ji zamluví anonymně, takže překvapení zůstane a nic nepřijde dvakrát.</p>
 <h2>Kolik jsem „ušetřil“?</h2><p>Počítadlo sčítá ceny věcí, které sis koupil nanečisto. Je to hra, ne účetnictví: peníze jsi neušetřil, jen jsi je neutratil. I tak je to dobrý pocit.</p>
 <h2>Když nakupování přestává být zábava</h2><p>Pokud máš pocit, že nakupování nemáš pod kontrolou, nejsi v tom sám. Poradit se dá anonymně a zdarma, třeba v
 <a href="https://www.mpsv.cz/web/cz/dluhove-poradenstvi" rel="noopener">dluhových poradnách</a> nebo u svého lékaře.</p></div>"""
