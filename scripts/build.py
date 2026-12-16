@@ -491,7 +491,7 @@ def cat_page(S, k, items, jsn, page, pages):
 # One honest "want it for real?" sentence on a few subcategories, linking a sister site that compares the real thing (Kenny 30. 11. 2026).
 SUB_REAL = {
     "/mobilni-telefony/iphone/": ('Chceš iPhone doopravdy, ale ne za plnou cenu? Repasované kusy se zárukou porovnává '
-                                  '<a href="https://repasovanyiphone.cz/jaky-iphone-koupit/">přehled, jaký iPhone koupit podle rozpočtu</a> na Repasovanyiphone.cz.'),
+                                  '<a href="https://repasovanyiphone.cz/jaky-iphone-koupit/" rel="nofollow">přehled, jaký iPhone koupit podle rozpočtu</a> na Repasovanyiphone.cz.'),
 }
 
 
