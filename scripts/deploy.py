@@ -16,6 +16,8 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from pathlib import Path
@@ -69,6 +71,31 @@ def activate(cfg, name, version):
     if wrangler(cfg, name, ("versions", "deploy", f"{version}@100%", "--yes", "--message", "koupimnic build")).returncode:
         return f"activating {name} failed"
     return None
+
+
+def cf_api(path, token, method="GET"):
+    req = urllib.request.Request(f"https://api.cloudflare.com/client/v4{path}",
+                                  headers={"Authorization": f"Bearer {token}"}, method=method)
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def release_stale_produkt_routes(token):
+    """Delete every koupimnic.cz/produkt/<char>* route via the API before (re)assigning the new shard plan.
+
+    `wrangler triggers deploy` only ADDS/updates the routes it's given — it never releases a route a Worker
+    held before but dropped from its new list. When the shard plan shifts (a letter moves to a different
+    shard), the old owner keeps the route forever and the new owner's deploy fails with "Can't deploy routes
+    that are assigned to another worker" (20. 12. 2026: s00-s03 all shifted by one range, deploy stuck for
+    3 days). Routes are reassigned ~1 s later in phase 2, so the gap is too short to matter.
+    """
+    zone = cf_api(f"/zones?name={ZONE}", token)["result"][0]["id"]
+    routes = cf_api(f"/zones/{zone}/workers/routes", token)["result"]
+    stale = [r for r in routes if "/produkt/" in r["pattern"]]
+    for r in stale:
+        cf_api(f"/zones/{zone}/workers/routes/{r['id']}", token, method="DELETE")
+    if stale:
+        print(f"released {len(stale)} stale produkt/* routes before reassigning")
 
 
 def routes(cfg, name):
@@ -160,6 +187,8 @@ def main():
         errs = list(pool.map(lambda w: activate(w[1], w[0], w[2]) if w[2] else
                              (None if not wrangler(w[1], w[0]).returncode else f"first deploy of {w[0]} failed"), shards))
         print(f"phase 2: all Workers serve the new build {time.time() - t1:.1f}s after the first switch")
+        if shard_dirs:
+            release_stale_produkt_routes(os.environ["CLOUDFLARE_API_TOKEN"])
         # Routes in passes: when the shard plan shifts (a first character moves to another shard), a shard cannot claim
         # the route until its old owner released it; in one parallel pass that raced and failed (23. 11. 2026: /produkt/f*,
         # n*, u*, v* ended routed to Workers without those pages -> 404). Retry the failed ones after the others applied.
