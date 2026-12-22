@@ -21,12 +21,15 @@ fictional delivery, open an empty box and get a receipt "neutraceno X Kč". Sist
 - Tone (Czech, tykání): playful, dry, punchline at the end; no emoji, no exclamation walls, never mock people who overspend.
 - Range (v2): 12 departments — electronics, fashion, shoes, accessories, perfume, drugstore & health, home appliances,
   toys & LEGO (hrackarium taxonomy vendored as scripts/tax_toys.py, shops `hr-*`), sport & outdoor, pets, books.
-  No accessories/spare parts (cases, cables, LCD panels), no used goods, no adult goods, no medicines. Max 300 000 products,
+  No accessories/spare parts (cases, cables, LCD panels), no used goods, no adult goods, no medicines. Workers FREE since 22. 12. 2026 (Kenny: fewer products rather than paying):
+  max ~68 000 products (catalog.MAX_PRODUCTS, ranking in catalog.select: Google-impression URLs first),
   per-category caps in taxonomy.CATS; subcategories = taxonomy.SUBS + toy tree + category x brand (>= 12 products).
 
 ## Tech
 - Python stdlib generator (copied from apps/vian): fetch.py -> catalog.py -> build.py (+ render.py, taxonomy.py) -> dist/.
-- Static Workers assets only, no Worker script, no D1/KV/R2 (deploy.py refuses) = 0 $. Shards for /produkt/<char>*.
+- Static Workers assets only, no Worker script, no D1/KV/R2 (deploy.py refuses) = 0 $. Shards for /produkt/<char>*:
+  only the existing koupimnic + s00..s03, max 18 500 files each (deploy.py checks before upload, never creates Workers).
+  Dead product URLs: 301 in _redirects for data/priority-slugs.txt, the rest -> 404 page -> category via /data/r404.json.
 - Build/deploy ONLY in GitHub Actions (public repo = free minutes); nothing heavy on the Raspberry Pi.
 - Quick fix path: Actions -> build -> Run workflow with fetch=off, quick=on.
 - Public repo: never print keys or feed URLs; verify_no_secrets.py runs before deploy.

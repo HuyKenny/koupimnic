@@ -4,9 +4,14 @@
     python3 scripts/deploy.py staging       # one Worker "koupimnic-staging" on workers.dev (noindex build, must fit one Worker)
     python3 scripts/deploy.py production    # main Worker on koupimnic.cz/* (+ www) and, if needed, shard Workers
 
-A Worker version holds at most 100 000 files. When dist/ is bigger, product pages /produkt/<x>… are moved into shard
-Workers by the first character of the slug; each shard gets the route koupimnic.cz/produkt/<x>* (more specific routes
-win over koupimnic.cz/*). Every shard is assets-only too.
+    python3 scripts/deploy.py production --plan   # only print the split and check the limits (no upload, dist/ untouched)
+
+Workers FREE plan (since 22. 12. 2026): a Worker version holds at most 20 000 files (KNC_WORKER_FILES, default 18 500
+with headroom) and the account has no room for new Workers. When dist/ is bigger, ALL product pages /produkt/<x>… move
+into the existing shard Workers koupimnic-s00..s03 by the first character of the slug; each shard gets the routes
+koupimnic.cz/produkt/<x>* (more specific routes win over koupimnic.cz/*). Every shard is assets-only too. The split is
+checked before anything is uploaded: a Worker over the limit, or a need for more shards than exist, stops the deploy
+(build with fewer products: KNC_MAX_PRODUCTS). This script never creates a Worker.
 Needs CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID in the environment (GitHub secrets). Prints no secrets.
 """
 import json
@@ -19,12 +24,14 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent
 DIST = APP / "dist"
-LIMIT = 95_000
+LIMIT = int(os.environ.get("KNC_WORKER_FILES", "18500"))   # Workers Free: 20 000 files per version
+SHARDS = [f"koupimnic-s{i:02d}" for i in range(int(os.environ.get("KNC_SHARDS", "4")))]   # existing Workers only
+SHARD_EXTRA = ("404.html", "_headers", "_redirects")          # copied into every shard
 WRANGLER = "wrangler@4.151.3"
 ZONE = "koupimnic.cz"
 
@@ -110,19 +117,59 @@ def base_cfg(name, directory):
             "assets": {"directory": str(directory), "html_handling": "auto-trailing-slash", "not_found_handling": "404-page"}}
 
 
-def plan_shards(slugs_by_char, room):
-    """Greedy: consecutive first characters into shards of <= LIMIT files each."""
-    shards, cur, n = [], [], 0
-    for ch in sorted(slugs_by_char):
-        c = slugs_by_char[ch]
-        if cur and n + c > LIMIT - 200:
-            shards.append(cur)
-            cur, n = [], 0
-        cur.append(ch)
-        n += c
-    if cur:
-        shards.append(cur)
-    return shards
+def plan_shards(by_prefix, cap, n_shards):
+    """Greedy over the sorted slug prefixes: consecutive first characters into shards of <= cap files each; a character
+    that does not fit the current shard is split into its 2-character prefixes (routes /produkt/sa*, /produkt/sb*...),
+    so a shard is filled almost to the cap. Returns ([(prefixes, files)] for the shards, [prefixes left over])."""
+    shards, cur, n, rest = [], [], 0, []
+    def close():
+        nonlocal cur, n
+        if cur:
+            shards.append((cur, n))
+        cur, n = [], 0
+    for ch in sorted(by_prefix):
+        parts = [(ch, sum(by_prefix[ch].values()))]
+        if n + parts[0][1] > cap:
+            parts = sorted(by_prefix[ch].items())
+        for pre, c in parts:
+            if len(shards) == n_shards:
+                rest.append((pre, c))
+                continue
+            if c > cap:
+                sys.exit(f"/produkt/{pre}* alone has {c} files > {cap}: build with fewer products (KNC_MAX_PRODUCTS)")
+            if n + c > cap:
+                close()
+                if len(shards) == n_shards:
+                    rest.append((pre, c))
+                    continue
+            cur.append(pre)
+            n += c
+    close()
+    return shards, rest
+
+
+def plan(total):
+    """-> (main files, [(prefixes, files)]) or exit when the site does not fit the existing Workers. Prefixes that do not
+    fit the shards stay in the main Worker (served by koupimnic.cz/*; their old shard routes are released first)."""
+    prod = DIST / "produkt"
+    if total <= LIMIT or not prod.is_dir():
+        if total > LIMIT:
+            sys.exit(f"dist has {total} files > {LIMIT} and no /produkt/ to shard")
+        return total, []
+    by_prefix = defaultdict(Counter)
+    for p in prod.iterdir():
+        by_prefix[p.name[0]][p.name[:2]] += sum(1 for f in p.rglob("*") if f.is_file()) if p.is_dir() else 1
+    product_files = sum(sum(c.values()) for c in by_prefix.values())
+    extra = sum(1 for f in SHARD_EXTRA if (DIST / f).exists())
+    shards, rest = plan_shards(by_prefix, LIMIT - extra, len(SHARDS))
+    main_files = total - product_files + sum(c for _, c in rest)
+    print(f"plan: {product_files} product files -> {len(shards)} of {len(SHARDS)} shard Workers: "
+          + ", ".join(f"{SHARDS[i]} {n + extra} files ({len(cs)} routes, {cs[0]}..{cs[-1]})" for i, (cs, n) in enumerate(shards))
+          + f"; main koupimnic {main_files} files ({len(rest)} product prefixes stay there); limit {LIMIT} per Worker")
+    if main_files > LIMIT:
+        sys.exit(f"main Worker would hold {main_files} files > {LIMIT} (Workers Free, only {len(SHARDS)} shard Workers exist): "
+                 f"build with fewer products (KNC_MAX_PRODUCTS) or listing pages (KNC_MAX_PAGES) - nothing uploaded")
+    return main_files, shards
 
 
 def main():
@@ -136,29 +183,27 @@ def main():
         cfg["workers_dev"] = True
         wrangler(cfg, "koupimnic-staging")
         return
+    _, shards = plan(total)
+    if "--plan" in sys.argv:
+        return
     shard_dirs = []
-    if total > LIMIT:
-        prod = DIST / "produkt"
-        by_char = Counter(p.name[0] for p in prod.iterdir() if p.is_dir())
-        need = total - LIMIT + 2000
-        moved, shards = 0, plan_shards(by_char, need)
-        for i, chars in enumerate(shards):
-            d = APP / f"dist-s{i:02d}"
-            shutil.rmtree(d, ignore_errors=True)
-            (d / "produkt").mkdir(parents=True)
-            for ch in chars:
-                for p in list(prod.glob(f"{ch}*")):
-                    shutil.move(str(p), d / "produkt" / p.name)
-            shutil.copy(DIST / "404.html", d / "404.html")
-            shutil.copy(DIST / "_headers", d / "_headers")
-            shard_dirs.append((f"koupimnic-s{i:02d}", d, chars))
-            moved += count(d)
-            if count(DIST) <= LIMIT:
-                break
+    prod = DIST / "produkt"
+    for i, (chars, _n) in enumerate(shards):
+        d = APP / f"dist-s{i:02d}"
+        shutil.rmtree(d, ignore_errors=True)
+        (d / "produkt").mkdir(parents=True)
+        for ch in chars:
+            for p in list(prod.glob(f"{ch}*")):
+                shutil.move(str(p), d / "produkt" / p.name)
+        for f in SHARD_EXTRA:      # _redirects: 301s of dead product URLs are answered by the shard that owns the route
+            if (DIST / f).exists():
+                shutil.copy(DIST / f, d / f)
+        shard_dirs.append((SHARDS[i], d, chars))
+    if shard_dirs:
         print(f"sharded: {len(shard_dirs)} shard Workers, main keeps {count(DIST)} files")
-    for name, d, chars in shard_dirs:
+    for name, d in [("koupimnic", DIST)] + [(n, d) for n, d, _ in shard_dirs]:
         if count(d) > LIMIT:
-            sys.exit(f"shard {name} too big")
+            sys.exit(f"{name} would hold {count(d)} files > {LIMIT} (Workers Free) - nothing uploaded")
     # Two phases, so visitors never see a half-deployed site (13. 11. 2026: a deploy of 20+ minutes showed new listings
     # linking to product pages the shards did not have yet, and the other order showed pages without their new CSS):
     #   1. upload every Worker's new version without serving it (the slow part),
@@ -175,6 +220,9 @@ def main():
         workers.append((name, cfg))
     t0 = time.time()
     versions = [(name, cfg, upload(cfg, name)) for name, cfg in workers]
+    missing = [name for name, _, v in versions if not v]
+    if missing:
+        sys.exit(f"Workers {missing} do not exist - this deploy never creates Workers (account at 100/100); nothing switched")
     print(f"phase 1: {len(versions)} versions uploaded in {time.time() - t0:.0f}s, nothing served yet")
     # phase 2: main alone first (~1 s; it serves /assets/), then every shard at the same moment, then the routes.
     # Sequential switching took 28 s on 13. 11.; this way new listings and new product pages go live ~2 s apart.

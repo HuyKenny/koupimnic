@@ -591,4 +591,33 @@
   if (flow) ({ cart: flowCart, checkout: flowCheckout, order: flowOrder, savings: flowSavings, search: flowSearch }[flow.getAttribute("data-flow")] || function () {})(flow);
   window.addEventListener("hashchange", function () { if ($("[data-flow=order]")) flowOrder($("#flow")); });
   refreshHeader();
+
+  // ------------------------------------------------------------------ 404: a dead address goes to the nearest category
+  // (the server still answers 404). Products left out by the file budget and sold-out products: the words of the slug vote
+  // for a category (/data/r404.json, one small file); a dropped listing page /x/strana-9/ goes to /x/.
+  if ($(".e404")) {
+    var path = location.pathname, seen = null;
+    try { seen = sessionStorage.getItem("knc-404"); } catch (e) {}
+    var go = function (to) {
+      if (!to || to === path || seen === path) return;
+      try { sessionStorage.setItem("knc-404", path); } catch (e) {}
+      location.replace(to);
+    };
+    var pg = path.match(/^(\/.+\/)strana-\d+\/?$/);
+    if (pg) go(pg[1]);
+    else if (/^\/produkt\/[a-z0-9-]+\/?$/.test(path)) {
+      getJSON("/data/r404.json").then(function (idx) {
+        var sc = {}, best = -1, bs = 0;
+        (path.split("/")[2].match(/[a-z]{3,}/g) || []).forEach(function (w, i, a) {
+          var h = idx.w && idx.w[w];
+          if (!h || a.indexOf(w) !== i) return;
+          sc[h[0]] = (sc[h[0]] || 0) + h[1];
+          if (sc[h[0]] > bs) { bs = sc[h[0]]; best = h[0]; }
+        });
+        go(best >= 0 ? idx.c[best] : "/kategorie/");
+      });
+    }
+  } else {
+    try { sessionStorage.removeItem("knc-404"); } catch (e) {}
+  }
 })();

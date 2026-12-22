@@ -5,8 +5,8 @@ prázdná krabice a účtenka „neutraceno X Kč“. Statický web na Cloudflar
 
 ## Jak to běží
 - `scripts/fetch.py` stáhne nabídky (CJ GraphQL, XML feedy eHub/Dognet/AffiliatePort) do `data/raw/`.
-- `scripts/build.py` z nich udělá katalog (max 300 000 produktů) a statické stránky do `dist/`.
-- `scripts/deploy.py` nahraje `dist/` jako Workers static assets (hlavní Worker + shardy pro `/produkt/<znak>*`).
+- `scripts/build.py` z nich udělá katalog (Workers Free: ~68 000 produktů, `KNC_MAX_PRODUCTS`) a statické stránky do `dist/`.
+- `scripts/deploy.py` nahraje `dist/` jako Workers static assets (hlavní Worker + 4 existující shardy pro `/produkt/<znak>*`, každý max. 18 500 souborů; `deploy.py production --plan` jen spočítá rozdělení).
 - Košík, objednávky, úspory a karanténa přání běží v prohlížeči (`static/assets/app.js`, localStorage).
 
 ## Secrets (GitHub environment `production`)

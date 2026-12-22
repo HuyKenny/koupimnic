@@ -3,8 +3,9 @@
 1. Every offer gets a category (taxonomy.classify) or is dropped (accessories, kids, not our range, under the price floor).
 2. Size variants of one model in one shop (same itemGroupId, or the same title at a marketplace) become ONE product with a
    list of sizes; the same item in several shops is joined by EAN.
-3. select() keeps at most taxonomy.CAP[cat] products per category and KNC_MAX_PRODUCTS overall (Kenny 14. 11. 2026: max
-   300 000), dream brands and good photos first, round-robin over shops so one big shop cannot fill a category.
+3. select() keeps at most taxonomy.CAP[cat] products per category and KNC_MAX_PRODUCTS overall (Workers Free since
+   22. 12. 2026: ~68 000), Google-impression URLs first, then dream brands and good photos, round-robin over shops so
+   one big shop cannot fill a category; the global budget is shared out over the categories proportionally.
 Slugs, content hashes and a snapshot of products that went away live in data/state/state.json.gz (CI: encrypted release asset).
 """
 import gzip
@@ -26,8 +27,12 @@ TODAY = date.today()
 DAY = TODAY.toordinal()
 GONE_DAYS = 30            # a product that went away keeps a "vyprodáno" page this long, then a redirect stub
 REDIRECT_DAYS = 365       # ... then its URL is an instant redirect to its category this long (Kenny 22. 12. 2026), then 404
-REDIRECT_CAP = int(os.environ.get("KNC_REDIRECT_CAP", "20000"))   # stubs are files (Worker file limit): newest kept, oldest drop first
-MAX_PRODUCTS = int(os.environ.get("KNC_MAX_PRODUCTS") or 0) or 300000   # 0 / unset = the default cap (Kenny: max 300 000)
+REDIRECT_CAP = int(os.environ.get("KNC_REDIRECT_CAP", "20000"))   # moved slugs remembered in the state (not files: see build.DEAD_FILES)
+# Workers Free (22. 12. 2026): 20 000 files per Worker version, 5 Workers (koupimnic + s00..s03) -> ~73 000 product pages
+# at most. Kenny: "klidně sniž počet produktů a kategorie, abychom fungovali free". 0 / unset = this default.
+MAX_PRODUCTS = int(os.environ.get("KNC_MAX_PRODUCTS") or 0) or 68000
+MIN_PER_CAT = 40          # every category keeps at least this many (or all it has) when the global budget is shared out
+PRIORITY = APP / "data/priority-slugs.txt"   # product URLs with Google impressions / 404 hits: always kept while they exist
 STATS = {}
 
 
@@ -210,36 +215,72 @@ def quality(p):
             + DEPT_BONUS.get(X.CATS[p["cat"]][1], 0))
 
 
-def select(products):
-    """Per-category caps, then the global cap. Deterministic (ties by id): the same feeds give the same pages every night."""
+def priority_slugs():
+    if not PRIORITY.exists():
+        return []
+    return [l.strip() for l in PRIORITY.read_text().splitlines() if l.strip() and not l.startswith("#")]
+
+
+def select(products, state=None):
+    """Per-category caps, de-duplication, then the global budget (Workers Free file limit) shared out over the categories.
+    Deterministic (ties by id): the same feeds give the same pages every night.
+    Order inside a category: products with Google impressions (data/priority-slugs.txt), then several shops, then the rest
+    round-robin over shops by quality. Near-identical variants (same category + same name) keep only the best one."""
+    slug_of = (state or {}).get("slugs", {})
+    prio = {s: i for i, s in enumerate(priority_slugs())}
+    is_prio = lambda p: slug_of.get(p["id"]) in prio
     by_cat = defaultdict(list)
     for p in products:
         by_cat[p["cat"]].append(p)
-    keep, capped = [], {}
+    picked_by_cat, capped, dups = {}, {}, 0
     for k, ps in by_cat.items():
         cap = X.CAP.get(k, 3000)
         ps.sort(key=lambda p: (-quality(p), p["id"]))
-        if len(ps) <= cap:
-            keep += ps
-            continue
-        multi = [p for p in ps if len(p["offers"]) > 1][:cap]
+        seen, uniq = set(), []
+        for p in ps:
+            n = X.fold(p["name"])
+            if n in seen and not is_prio(p):
+                dups += 1
+                continue
+            seen.add(n)
+            uniq.append(p)
+        ps = uniq
+        top = [p for p in ps if is_prio(p)]
+        multi = [p for p in ps if len(p["offers"]) > 1 and not is_prio(p)]
         queues = defaultdict(list)
         for p in ps:
-            if len(p["offers"]) == 1:
+            if len(p["offers"]) == 1 and not is_prio(p):
                 queues[p["offers"][0]["shop"]].append(p)
         order = sorted(queues, key=lambda sid: (-quality(queues[sid][0]), sid))
-        picked = list(multi)
+        picked = top + multi[:max(0, cap - len(top))]
         while len(picked) < cap and any(queues.values()):
             for sid in order:
                 if queues[sid] and len(picked) < cap:
                     picked.append(queues[sid].pop(0))
-        keep += picked
-        capped[k] = len(ps) - len(picked)
-    if len(keep) > MAX_PRODUCTS:
-        keep.sort(key=lambda p: (-quality(p), p["id"]))
-        capped["_total"] = len(keep) - MAX_PRODUCTS
-        keep = keep[:MAX_PRODUCTS]
+        picked_by_cat[k] = picked
+        if len(ps) > len(picked):
+            capped[k] = len(ps) - len(picked)
+    total = sum(len(v) for v in picked_by_cat.values())
+    keep = []
+    if total > MAX_PRODUCTS:
+        # share the budget proportionally (with a floor), scale until it fits; priority products are never cut
+        lo, hi = 0.0, 1.0
+        for _ in range(40):
+            f = (lo + hi) / 2
+            n = sum(max(min(len(v), MIN_PER_CAT), int(len(v) * f), sum(1 for p in v if is_prio(p))) for v in picked_by_cat.values())
+            lo, hi = (f, hi) if n <= MAX_PRODUCTS else (lo, f)
+        for k, v in picked_by_cat.items():
+            q = max(min(len(v), MIN_PER_CAT), int(len(v) * lo), sum(1 for p in v if is_prio(p)))
+            keep += v[:q]
+            if len(v) > q:
+                capped[k] = capped.get(k, 0) + len(v) - q
+        capped["_total"] = total - len(keep)
+    else:
+        for v in picked_by_cat.values():
+            keep += v
     STATS["capped"] = capped
+    STATS["dups"] = dups
+    STATS["priority_kept"] = sum(1 for p in keep if is_prio(p))
     return keep
 
 
@@ -272,18 +313,21 @@ def assign_slugs(products, state):
     return new
 
 
-def gone_products(products, state):
+def gone_products(products, state, alive=None):
     """A product that went away keeps a "vyprodáno" page for GONE_DAYS (links and search engines keep working). After that
     its URL becomes a redirect stub to the category for REDIRECT_DAYS: state["moved"] = {slug: [category, first stub day]},
-    at most REDIRECT_CAP (oldest drop first). A released slug that a new product takes is a live page again (no stub)."""
+    at most REDIRECT_CAP (oldest drop first). A released slug that a new product takes is a live page again (no stub).
+    alive = ids of every product in the feeds, built or not: a product left out only by the file budget (select) is not
+    "gone" (it may come back with its slug), its old URL simply falls to the 404 page, which sends visitors to its category."""
     gone = state.setdefault("gone", {})
     moved = state.setdefault("moved", {})
     live = {p["id"] for p in products}
+    alive = live | set(alive or ())
     for pid, snap in state.get("snap", {}).items():
-        if pid not in live and pid not in gone:
+        if pid not in alive and pid not in gone:
             gone[pid] = dict(snap, day=DAY)
     for pid in list(gone):
-        if pid in live:
+        if pid in alive:
             gone.pop(pid)
         elif gone[pid]["day"] < DAY - GONE_DAYS:
             g = gone.pop(pid)
@@ -296,7 +340,7 @@ def gone_products(products, state):
             moved.pop(s)
     state["snap"] = {p["id"]: {"slug": p["slug"], "name": p["name"], "cat": p["cat"], "img": p["img"], "price": p["price"]} for p in products}
     slugs = state.get("slugs", {})
-    keep = live | set(gone)
+    keep = alive | set(gone)
     for pid in [k for k in slugs if k not in keep]:       # slugs of products long gone are released
         slugs.pop(pid)
     return gone
