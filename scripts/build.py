@@ -336,6 +336,8 @@ def main():
                f"</fonts/display.woff2>; rel=preload; as=font; type=font/woff2; crossorigin\n")
     html_cache = "  Cache-Control: public, max-age=300, stale-while-revalidate=3600\n"
     # brand subcategories folded into a hand-written one (Apple -> iPhone) keep their links; Workers allow 2 000 static rules
+    stubs = redirect_stubs(out, state.get("moved", {}))
+    log(f"redirect stubs: {stubs} dead product URLs -> their category (cap {C.REDIRECT_CAP})")
     out.write("_redirects", "".join(f"{a} {b} 301\n" for a, b in sorted(S.sub_redirects.items())[:2000]))
     out.write("_headers", "/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/fonts/*\n  Cache-Control: public, max-age=31536000, immutable\n"
               "/data/*\n  Cache-Control: public, max-age=3600\n  X-Robots-Tag: noindex\n"
@@ -353,7 +355,7 @@ def main():
     report = {"at": time.strftime("%Y-%m-%d %H:%M"), "env": ENV, "files": out.files, "offers": len(offers), "products": len(products),
               "multi_shop": sum(1 for p in products if len(p["offers"]) > 1), "with_sizes": sum(1 for p in products if p["sizes"]),
               "indexable_products": sum(1 for p in products if p["index"]), "gone_pages": len(gone), "brands": len(brand_pages),
-              "public_categories": len(S.cat_ok), "per_cat": dict(Counter(p["cat"] for p in products).most_common()),
+              "redirect_stubs": stubs, "public_categories": len(S.cat_ok), "per_cat": dict(Counter(p["cat"] for p in products).most_common()),
               "per_shop": dict(Counter(o["shop"] for p in products for o in p["offers"]).most_common()), "dropped": dict(dropped),
               "capped": C.STATS.get("capped"), "changed": len(out.changed)}
     json.dump(report, open(APP / "data/state/build-report.json", "w"), indent=1, ensure_ascii=False)
@@ -362,6 +364,44 @@ def main():
 
 
 # ======================================================================= search
+
+def stub_target(cat, slug, seen):
+    """The nearest built listing for a dead product: its category, else its department. Never the home page: the last resort is /kategorie/."""
+    k = cat
+    while k and k in X.TREE:
+        if f"/{k}/" in seen:
+            return f"/{k}/", X.TREE[k][0]
+        k = X.TREE[k][1]
+    return "/kategorie/", "Všechny kategorie"
+
+
+def redirect_stub(to, name):
+    """Instant meta refresh = a permanent redirect for Google; canonical to the target, noindex, no script (CSP hashes)."""
+    return ('<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>Přesunuto' + SUFFIX + '</title><meta name="robots" content="noindex">'
+            f'<link rel="canonical" href="{E(BASE + to)}"><meta http-equiv="refresh" content="0;url={E(to)}"></head>'
+            f'<body><p>Tenhle produkt už v nabídce není. Pokračujte na <a href="{E(to)}">{E(name)}</a>.</p></body></html>')
+
+
+def redirect_stubs(out, moved):
+    """Dead product URLs -> a tiny redirect page to the category (Kenny 22. 12. 2026: never a 404 for a product that was
+    on the site). Source: state["moved"] (catalogue products past GONE_DAYS, newest first), plus data/gone-legacy.tsv
+    (slug <TAB> category) if it exists. Not in sitemaps, not in listings, not in the
+    hash/lastmod state (written with out.write, not out.page); deploy.py shards them with the other /produkt/ pages."""
+    legacy = APP / "data/gone-legacy.tsv"
+    rows = [tuple(l.split("\t")[:2]) for l in legacy.read_text().splitlines() if l.strip() and not l.startswith("#")] if legacy.exists() else []
+    rows += [(s, v[0]) for s, v in sorted(moved.items(), key=lambda kv: -kv[1][1])]
+    n, done = 0, set()
+    for slug, cat in rows:
+        path = f"/produkt/{slug}/"
+        if n >= C.REDIRECT_CAP:
+            break
+        if path in out.seen or slug in done or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,200}", slug):
+            continue
+        done.add(slug)
+        out.write(path + "index.html", redirect_stub(*stub_target(cat, slug, out.seen)))
+        n += 1
+    return n
+
 
 def write_search(out, S, products, brand_pages, brand_name):
     """Suggestions without a server: data/sug.json (categories, brands) + data/s/<2 letters>.json (best products per word prefix)."""
