@@ -345,6 +345,15 @@ def main():
     preload = (f"  Link: </assets/{css_name}>; rel=preload; as=style, </fonts/body.woff2>; rel=preload; as=font; type=font/woff2; crossorigin, "
                f"</fonts/display.woff2>; rel=preload; as=font; type=font/woff2; crossorigin\n")
     html_cache = "  Cache-Control: public, max-age=300, stale-while-revalidate=3600\n"
+    # listing pages that dropped out (subcategory below the minimum after the Free-plan trim) keep their links: 301 to the parent
+    # listing that still exists; the history is kept in state because lastmod/hash forget unpublished pages
+    ever = set(state.setdefault("listings_ever", [])) | {"/tablety/samsung-galaxy-tab/", "/fotoaparaty/objektivy/"}
+    ever |= {q for q in out.seen if re.fullmatch(r"/[a-z0-9-]+/[a-z0-9-]+/", q) and not q.startswith("/produkt/")}
+    state["listings_ever"] = sorted(ever)
+    for q in sorted(ever - out.seen):
+        parent = q.rsplit("/", 2)[0] + "/"
+        if parent in out.seen and q not in S.sub_redirects:
+            S.sub_redirects[q] = parent
     # brand subcategories folded into a hand-written one (Apple -> iPhone) keep their links; Workers allow 2 000 static rules
     known = [(g["slug"], g["cat"]) for g in gone.values()] + [(s, v[0]) for s, v in state.get("moved", {}).items()] + left_out
     r404 = write_404_index(out, known + [(p["slug"], p["cat"]) for p in products])
